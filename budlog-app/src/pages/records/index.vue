@@ -72,7 +72,10 @@ onShow(async () => {
   if (await ensureAccess()) await load(true);
 });
 
+let latestRequest = 0;
 async function load(refreshBaby = false) {
+  const request = ++latestRequest;
+  timeline.value = undefined;
   loading.value = true;
   error.value = "";
   try {
@@ -80,12 +83,13 @@ async function load(refreshBaby = false) {
       api.timeline(date.value),
       refreshBaby ? api.getBaby() : Promise.resolve(undefined),
     ]);
-    timeline.value = nextTimeline;
     if (baby) calendarMinDateKey.value = toLocalInput(baby.birthTime).slice(0, 10);
+    if (request === latestRequest) timeline.value = nextTimeline;
   } catch (exception) {
+    if (request !== latestRequest) return;
     error.value = exception instanceof Error ? exception.message : "记录加载失败";
   } finally {
-    loading.value = false;
+    if (request === latestRequest) loading.value = false;
   }
 }
 

@@ -20,6 +20,7 @@ import type {
   TaskStatus,
   Timeline,
   TodoTask,
+  TrendDay,
   WeightInput,
   WeightRecord,
   WhiteNoisePlaylist,
@@ -40,6 +41,7 @@ const rangeDateTime = (value?: string) => {
 };
 
 export const api = {
+  trends: (days: 7 | 14 | 30) => apiRequest<TrendDay[]>(`/dashboard/trends?days=${days}`),
   calendar: (from: string, to: string) => apiRequest<CalendarData>(`/calendar${query({ from, to })}`),
   dashboard: (date?: string) => apiRequest<Dashboard>(`/dashboard${query({ date })}`),
   timeline: (date: string) => apiRequest<Timeline>(`/timeline${query({ date })}`),

@@ -7,68 +7,28 @@ import AppLoading from "../../components/AppLoading.vue";
 import AppNav from "../../components/AppNav.vue";
 import AppPage from "../../components/AppPage.vue";
 import ErrorState from "../../components/ErrorState.vue";
-import type { FeedingRecord, MilkStorageRecord, WeightRecord } from "../../types";
-import { shiftDay, todayKey, toLocalInput } from "../../utils/date";
+import type { TrendDay } from "../../types";
 import { ensureAccess } from "../../utils/guard";
 
 type RangeDays = 7 | 14 | 30;
-interface MilkDay { date: string; amount: number; bottleCount: number; directMinutes: number }
-interface StorageDay { date: string; amount: number; count: number }
 interface WeightDay { date: string; weight?: number }
 
 const rangeDays = ref<RangeDays>(7);
 const loading = ref(true);
 const error = ref("");
-const feedings = ref<FeedingRecord[]>([]);
-const milkStorages = ref<MilkStorageRecord[]>([]);
-const weights = ref<WeightRecord[]>([]);
+const trends = ref<TrendDay[]>([]);
 const rangeOptions: RangeDays[] = [7, 14, 30];
 const chartDayWidth = 46;
-
-const dateKeys = computed(() => {
-  const today = todayKey();
-  return Array.from({ length: rangeDays.value }, (_, index) => shiftDay(today, index - rangeDays.value + 1));
-});
 const chartWidth = computed(() => rangeDays.value === 7 ? "100%" : `${rangeDays.value * chartDayWidth}px`);
-
-const milkDays = computed<MilkDay[]>(() => {
-  const map = new Map<string, MilkDay>();
-  dateKeys.value.forEach((date) => map.set(date, { date, amount: 0, bottleCount: 0, directMinutes: 0 }));
-  feedings.value.forEach((record) => {
-    const date = toLocalInput(record.startTime).slice(0, 10);
-    const day = map.get(date);
-    if (!day) return;
-    if (record.amountMl) {
-      day.amount += record.amountMl;
-      day.bottleCount += 1;
-    }
-    if (record.feedingType === "BREAST_DIRECT" && record.durationMinutes) day.directMinutes += record.durationMinutes;
-  });
-  return dateKeys.value.map((date) => map.get(date)!);
-});
-
-const storageDays = computed<StorageDay[]>(() => {
-  const map = new Map<string, StorageDay>();
-  dateKeys.value.forEach((date) => map.set(date, { date, amount: 0, count: 0 }));
-  milkStorages.value.forEach((record) => {
-    const date = toLocalInput(record.storedAt).slice(0, 10);
-    const day = map.get(date);
-    if (!day) return;
-    day.amount += record.amountMl;
-    day.count += 1;
-  });
-  return dateKeys.value.map((date) => map.get(date)!);
-});
-
-const weightDays = computed<WeightDay[]>(() => {
-  const byDate = new Map<string, WeightRecord>();
-  weights.value.forEach((record) => {
-    const date = record.recordDate || toLocalInput(record.measuredAt).slice(0, 10);
-    const previous = byDate.get(date);
-    if (!previous || new Date(record.measuredAt).getTime() > new Date(previous.measuredAt).getTime()) byDate.set(date, record);
-  });
-  return dateKeys.value.map((date) => ({ date, weight: byDate.get(date)?.weightKg }));
-});
+const milkDays = computed(() => trends.value.map((day) => ({
+  date: day.date, amount: day.bottleAmountMl, bottleCount: day.bottleCount, directMinutes: day.directMinutes,
+})));
+const storageDays = computed(() => trends.value.map((day) => ({
+  date: day.date, amount: day.storedMilkAmountMl, count: day.storageCount,
+})));
+const weightDays = computed<WeightDay[]>(() => trends.value.map((day) => ({
+  date: day.date, weight: day.weightKg ?? undefined,
+})));
 
 const totalMilk = computed(() => milkDays.value.reduce((sum, day) => sum + day.amount, 0));
 const avgMilk = computed(() => Math.round(totalMilk.value / Math.max(1, milkDays.value.length)));
@@ -107,37 +67,19 @@ onShow(async () => {
   await load();
 });
 
+let latestRequest = 0;
 async function load() {
+  const request = ++latestRequest;
   loading.value = true;
   error.value = "";
   try {
-    const today = todayKey();
-    const from = shiftDay(today, -(rangeDays.value - 1));
-    const to = shiftDay(today, 1);
-    const feedingRecords: FeedingRecord[] = [];
-    const storageRecords: MilkStorageRecord[] = [];
-    const weightRecords: WeightRecord[] = [];
-
-    for (let cursor = from; cursor < to; cursor = shiftDay(cursor, 3)) {
-      const candidateTo = shiftDay(cursor, 3);
-      const chunkTo = candidateTo < to ? candidateTo : to;
-      const [feedingPage, storagePage, weightPage] = await Promise.all([
-        api.feedings(cursor, chunkTo),
-        api.milkStorages(cursor, chunkTo),
-        api.weightRecords(cursor, chunkTo),
-      ]);
-      feedingRecords.push(...feedingPage.content);
-      storageRecords.push(...storagePage.content);
-      weightRecords.push(...weightPage.content);
-    }
-
-    feedings.value = feedingRecords;
-    milkStorages.value = storageRecords;
-    weights.value = weightRecords;
+    const days = await api.trends(rangeDays.value);
+    if (request === latestRequest) trends.value = days;
   } catch (exception) {
+    if (request !== latestRequest) return;
     error.value = exception instanceof Error ? exception.message : "趋势数据加载失败";
   } finally {
-    loading.value = false;
+    if (request === latestRequest) loading.value = false;
   }
 }
 

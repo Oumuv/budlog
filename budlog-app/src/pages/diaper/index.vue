@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Save, Trash2 } from "lucide-vue-next";
 import { NButton } from "naive-ui";
-import { onBackPress, onLoad } from "@dcloudio/uni-app";
+import { onBackPress } from "@dcloudio/uni-app";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import DateTimeField from "../../components/DateTimeField.vue";
@@ -12,10 +12,10 @@ import PageHeader from "../../components/PageHeader.vue";
 import SegmentedControl from "../../components/SegmentedControl.vue";
 import type { DiaperType } from "../../types";
 import { nowLocalInput, toIso, toLocalInput, uuid } from "../../utils/date";
-import { ensureAccess } from "../../utils/guard";
+import { useRecordForm } from "../../utils/useRecordForm";
+import ErrorState from "../../components/ErrorState.vue";
 
 const recordId = ref<number>();
-const loading = ref(false);
 const saving = ref(false);
 const dirty = ref(false);
 let hydrating = true;
@@ -42,25 +42,17 @@ watch(form, () => {
   if (!hydrating) dirty.value = true;
 }, { deep: true });
 
-onLoad(async (options) => {
-  if (!(await ensureAccess())) return;
+const { loading, loadError, retry } = useRecordForm(async (options) => {
   const requestedType = String(options?.type || "");
   if (["PEE", "POOP", "BOTH"].includes(requestedType)) form.recordType = requestedType as DiaperType;
   const id = Number(options?.id || 0);
   if (id) {
     recordId.value = id;
-    loading.value = true;
-    try {
-      const record = await api.diaper(id);
-      form.clientRequestId = record.clientRequestId;
-      form.recordType = record.recordType;
-      form.recordTime = toLocalInput(record.recordTime);
-      form.note = record.note || "";
-    } catch (exception) {
-      uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-    } finally {
-      loading.value = false;
-    }
+    const record = await api.diaper(id);
+    form.clientRequestId = record.clientRequestId;
+    form.recordType = record.recordType;
+    form.recordTime = toLocalInput(record.recordTime);
+    form.note = record.note || "";
   }
   await nextTick();
   hydrating = false;
@@ -129,6 +121,7 @@ function remove() {
     <view class="page-shell page-shell--form diaper-page">
     <PageHeader :title="recordId ? '编辑尿便记录' : `记录${recordTypeLabel}`" back />
     <AppLoading v-if="loading" copy="正在加载尿便记录" />
+    <ErrorState v-else-if="loadError" :copy="loadError" @retry="retry" />
     <view v-else class="diaper-form surface">
       <view class="field">
         <text class="field__label">类型</text>

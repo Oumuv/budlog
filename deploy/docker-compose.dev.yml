@@ -72,7 +72,7 @@ services:
         condition: service_healthy
 
     ports:
-      - "${BUDLOG_DEV_WEB_PORT:-5174}:80"
+      - "${BUDLOG_DEV_BIND_ADDRESS:-127.0.0.1}:${BUDLOG_DEV_WEB_PORT:-5174}:80"
 
     healthcheck:
       test:

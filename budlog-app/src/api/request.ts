@@ -51,7 +51,7 @@ export function apiRequest<T>(path: string, options: RequestOptions = {}): Promi
           resolve(payload.data);
           return;
         }
-        if (response.statusCode === 401 && !options.skipAuthRedirect) {
+        if (response.statusCode === 401 && !options.skipAuthRedirect && password === getPassword()) {
           await clearPassword();
           redirectToAccess();
         }
@@ -83,7 +83,7 @@ export function verifyPassword(password: string): Promise<void> {
       header: password ? { "X-App-Password": password } : {},
       success: (response) => {
         if (response.statusCode === 204) resolve();
-        else if (response.statusCode === 401) reject(new Error("家庭访问密码不正确"));
+        else if (response.statusCode === 401) reject(new AccessVerificationError("家庭访问密码不正确", 401));
         else if (response.statusCode === 429) {
           const retryAfterSeconds = readRetryAfterSeconds(
             (response.header || {}) as Record<string, unknown>,

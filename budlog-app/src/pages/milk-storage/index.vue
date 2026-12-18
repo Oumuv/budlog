@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Save, Trash2 } from "lucide-vue-next";
 import { NButton, NInputNumber } from "naive-ui";
-import { onBackPress, onLoad } from "@dcloudio/uni-app";
+import { onBackPress } from "@dcloudio/uni-app";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import DateTimeField from "../../components/DateTimeField.vue";
@@ -10,11 +10,11 @@ import AppPage from "../../components/AppPage.vue";
 import OptionalNoteField from "../../components/OptionalNoteField.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import { nowLocalInput, toIso, toLocalInput, uuid } from "../../utils/date";
-import { ensureAccess } from "../../utils/guard";
+import { useRecordForm } from "../../utils/useRecordForm";
+import ErrorState from "../../components/ErrorState.vue";
 
 const LAST_AMOUNT_KEY = "budlog.milkStorage.lastAmount";
 const recordId = ref<number>();
-const loading = ref(false);
 const saving = ref(false);
 const deleting = ref(false);
 const dirty = ref(false);
@@ -38,8 +38,7 @@ watch(form, () => {
   if (!hydrating) dirty.value = true;
 }, { deep: true });
 
-onLoad(async (options) => {
-  if (!(await ensureAccess())) return;
+const { loading, loadError, retry } = useRecordForm(async (options) => {
   const storedAmount = Number(uni.getStorageSync(LAST_AMOUNT_KEY));
   if (Number.isFinite(storedAmount) && storedAmount > 0 && storedAmount <= 1000) {
     lastAmount.value = storedAmount;
@@ -70,18 +69,11 @@ onBackPress(() => {
 });
 
 async function loadRecord(id: number) {
-  loading.value = true;
-  try {
-    const record = await api.milkStorage(id);
-    form.clientRequestId = record.clientRequestId;
-    form.storedAt = toLocalInput(record.storedAt);
-    form.amountMl = String(record.amountMl);
-    form.note = record.note || "";
-  } catch (exception) {
-    uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-  } finally {
-    loading.value = false;
-  }
+  const record = await api.milkStorage(id);
+  form.clientRequestId = record.clientRequestId;
+  form.storedAt = toLocalInput(record.storedAt);
+  form.amountMl = String(record.amountMl);
+  form.note = record.note || "";
 }
 
 function validate(): string | undefined {
@@ -158,6 +150,7 @@ function setAmount(amount: number) {
     <PageHeader :title="recordId ? '编辑存奶记录' : '记录存奶'" back />
 
     <AppLoading v-if="loading" copy="正在加载存奶记录" />
+    <ErrorState v-else-if="loadError" :copy="loadError" @retry="retry" />
 
     <view v-else class="milk-storage-form surface">
       <view class="field">

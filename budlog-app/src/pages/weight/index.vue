@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Save, Trash2 } from "lucide-vue-next";
 import { NButton, NInputNumber } from "naive-ui";
-import { onBackPress, onLoad } from "@dcloudio/uni-app";
+import { onBackPress } from "@dcloudio/uni-app";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import DateTimeField from "../../components/DateTimeField.vue";
@@ -11,10 +11,10 @@ import AppPage from "../../components/AppPage.vue";
 import PageHeader from "../../components/PageHeader.vue";
 import type { WeightRecord } from "../../types";
 import { nowLocalInput, shiftDay, toIso, toLocalInput, uuid } from "../../utils/date";
-import { ensureAccess } from "../../utils/guard";
+import { useRecordForm } from "../../utils/useRecordForm";
+import ErrorState from "../../components/ErrorState.vue";
 
 const recordId = ref<number>();
-const loading = ref(false);
 const saving = ref(false);
 const deleting = ref(false);
 const dirty = ref(false);
@@ -35,8 +35,7 @@ watch(form, () => {
   if (!hydrating) dirty.value = true;
 }, { deep: true });
 
-onLoad(async (options) => {
-  if (!(await ensureAccess())) return;
+const { loading, loadError, retry } = useRecordForm(async (options) => {
   const requestedDate = String(options?.date || "");
   if (/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
     form.measuredAt = `${requestedDate}T${nowLocalInput().slice(11)}`;
@@ -76,26 +75,12 @@ function hydrate(record: WeightRecord) {
 }
 
 async function loadRecord(id: number) {
-  loading.value = true;
-  try {
-    hydrate(await api.weightRecord(id));
-  } catch (exception) {
-    uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-  } finally {
-    loading.value = false;
-  }
+  hydrate(await api.weightRecord(id));
 }
 
 async function loadExistingForDate(date: string) {
-  loading.value = true;
-  try {
-    const records = await api.weightRecords(date, shiftDay(date, 1));
-    if (records.content.length) hydrate(records.content[0]);
-  } catch (exception) {
-    uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-  } finally {
-    loading.value = false;
-  }
+  const records = await api.weightRecords(date, shiftDay(date, 1));
+  if (records.content.length) hydrate(records.content[0]);
 }
 
 function validate(): string | undefined {
@@ -173,6 +158,7 @@ function remove() {
     <PageHeader :title="recordId ? '编辑体重记录' : '记录体重'" back />
 
     <AppLoading v-if="loading" copy="正在加载体重记录" />
+    <ErrorState v-else-if="loadError" :copy="loadError" @retry="retry" />
 
     <view v-else class="weight-form surface">
       <view class="field">

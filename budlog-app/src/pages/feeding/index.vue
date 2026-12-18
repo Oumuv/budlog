@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronUp, History, Play, Save, SlidersHorizontal, Square, Timer, Trash2, X } from "lucide-vue-next";
 import { NButton, NInput, NInputNumber } from "naive-ui";
-import { onBackPress, onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
+import { onBackPress, onHide, onShow, onUnload } from "@dcloudio/uni-app";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import AppLoading from "../../components/AppLoading.vue";
@@ -13,12 +13,12 @@ import SegmentedControl from "../../components/SegmentedControl.vue";
 import { useTimerStore } from "../../stores/timer";
 import type { BreastSide, FeedingRecord, FeedingType } from "../../types";
 import { formatDateTime, nowLocalInput, toIso, toLocalInput, uuid } from "../../utils/date";
-import { ensureAccess } from "../../utils/guard";
+import { useRecordForm } from "../../utils/useRecordForm";
+import ErrorState from "../../components/ErrorState.vue";
 
 const timerStore = useTimerStore();
 const recordId = ref<number>();
 const mode = ref("");
-const loading = ref(false);
 const saving = ref(false);
 const deleting = ref(false);
 const dirty = ref(false);
@@ -94,8 +94,7 @@ watch(form, () => {
   if (!hydrating) dirty.value = true;
 }, { deep: true });
 
-onLoad(async (options) => {
-  if (!(await ensureAccess())) return;
+const { loading, loadError, retry } = useRecordForm(async (options) => {
   const storedAmount = Number(uni.getStorageSync(LAST_BOTTLE_AMOUNT_KEY));
   if (Number.isFinite(storedAmount) && storedAmount > 0 && storedAmount <= 1000) lastBottleAmount.value = storedAmount;
   mode.value = String(options?.mode || "");
@@ -110,12 +109,7 @@ onLoad(async (options) => {
   } else {
     if (mode.value !== "bottle" && timerStore.draft) form.breastSide = timerStore.draft.breastSide;
     if (!isTimerPage.value) {
-      loading.value = true;
-      try {
-        await loadLatestBottle(mode.value === "bottle");
-      } finally {
-        loading.value = false;
-      }
+      await loadLatestBottle(mode.value === "bottle");
     }
   }
   await nextTick();
@@ -154,22 +148,15 @@ function stopClock() {
 }
 
 async function loadRecord(id: number) {
-  loading.value = true;
-  try {
-    const record = await api.feeding(id);
-    form.clientRequestId = record.clientRequestId;
-    form.feedingType = record.feedingType;
-    form.breastSide = record.breastSide || "";
-    form.startTime = toLocalInput(record.startTime);
-    form.durationMinutes = record.durationMinutes ? String(record.durationMinutes) : "";
-    form.amountMl = record.amountMl === undefined ? "" : String(record.amountMl);
-    form.note = record.note || "";
-    moreOpen.value = record.feedingType !== "BREAST_DIRECT" && Boolean(record.breastSide || record.note);
-  } catch (exception) {
-    uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-  } finally {
-    loading.value = false;
-  }
+  const record = await api.feeding(id);
+  form.clientRequestId = record.clientRequestId;
+  form.feedingType = record.feedingType;
+  form.breastSide = record.breastSide || "";
+  form.startTime = toLocalInput(record.startTime);
+  form.durationMinutes = record.durationMinutes ? String(record.durationMinutes) : "";
+  form.amountMl = record.amountMl === undefined ? "" : String(record.amountMl);
+  form.note = record.note || "";
+  moreOpen.value = record.feedingType !== "BREAST_DIRECT" && Boolean(record.breastSide || record.note);
 }
 
 function updateFeedingType(value: string | number) {
@@ -356,6 +343,7 @@ function useLastBottleAmount() {
     <PageHeader :title="recordId ? '编辑喂奶记录' : isTimerPage ? '亲喂计时' : mode === 'bottle' ? '记录瓶喂' : '记录喂奶'" back />
 
     <AppLoading v-if="loading" copy="正在加载喂奶记录" />
+    <ErrorState v-else-if="loadError" :copy="loadError" @retry="retry" />
 
     <template v-else-if="isTimerPage">
       <view v-if="timerStore.draft" class="timer-panel surface">
@@ -378,7 +366,7 @@ function useLastBottleAmount() {
       </view>
     </template>
 
-    <view v-else-if="!loading" class="feeding-form surface">
+    <view v-else class="feeding-form surface">
       <view class="field">
         <text class="field__label">喂奶类型</text>
         <SegmentedControl :model-value="form.feedingType" :options="availableFeedingTypeOptions" @update:model-value="updateFeedingType" />

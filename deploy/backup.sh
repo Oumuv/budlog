@@ -9,10 +9,10 @@ BACKUP_DIR=${BUDLOG_BACKUP_DIR:-"$SCRIPT_DIR/backups"}
 
 case "$ENVIRONMENT" in
   dev)
-    COMPOSE_FILE="$SCRIPT_DIR/docker-compose.dev.yml"
+    TARGET_DATABASE=budlog_dev
     ;;
   prod)
-    COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
+    TARGET_DATABASE=budlog
     ;;
   *)
     echo "Usage: $0 <dev|prod> [env-file]" >&2
@@ -24,23 +24,10 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "Environment file not found: $ENV_FILE" >&2
   exit 1
 fi
-if ! command -v jq >/dev/null 2>&1; then
-  echo "jq is required" >&2
-  exit 1
-fi
 
 compose() {
-  docker compose --project-directory "$SCRIPT_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" \
-    --profile tools "$@"
+  BUDLOG_ENV_FILE="$ENV_FILE" "$SCRIPT_DIR/compose.sh" "$ENVIRONMENT" --profile tools "$@"
 }
-
-TARGET_DATABASE=$(compose config --format json | jq -er '.services["db-tools"].environment.PGDATABASE | select(type == "string" and length > 0)')
-case "$TARGET_DATABASE" in
-  ''|*[!A-Za-z0-9_]*)
-    echo "Invalid database name resolved from Compose: $TARGET_DATABASE" >&2
-    exit 1
-    ;;
-esac
 
 CONNECTED_DATABASE=$(compose run --rm -T --no-deps db-tools \
   psql -X -v ON_ERROR_STOP=1 -Atqc 'select current_database()' < /dev/null)
@@ -51,15 +38,17 @@ fi
 
 TIMESTAMP=$(date '+%Y%m%d-%H%M%S')
 BACKUP_FILE="$BACKUP_DIR/$ENVIRONMENT-$TARGET_DATABASE-$TIMESTAMP.dump"
-TEMP_FILE="$BACKUP_FILE.tmp"
 
+umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
+TEMP_FILE=$(mktemp "$BACKUP_DIR/.backup.XXXXXXXX")
 
 cleanup() {
   rm -f "$TEMP_FILE"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 compose run --rm -T --no-deps db-tools \
   pg_dump -Fc --no-owner --no-privileges < /dev/null > "$TEMP_FILE"
@@ -70,7 +59,6 @@ if [ ! -s "$TEMP_FILE" ]; then
 fi
 
 compose run --rm -T --no-deps db-tools pg_restore --list < "$TEMP_FILE" > /dev/null
-mv "$TEMP_FILE" "$BACKUP_FILE"
-chmod 600 "$BACKUP_FILE"
-trap - EXIT INT TERM
+# Link only after validation. A concurrent backup with the same timestamp must not be replaced.
+ln "$TEMP_FILE" "$BACKUP_FILE"
 echo "$BACKUP_FILE"

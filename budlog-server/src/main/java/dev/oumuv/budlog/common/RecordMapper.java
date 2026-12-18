@@ -1,6 +1,7 @@
 package dev.oumuv.budlog.common;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 
 import java.util.List;
@@ -10,7 +11,18 @@ import java.util.UUID;
 /** Shared mechanics only; each business repository owns its query predicates. */
 public interface RecordMapper<T extends AuditedEntity> extends BaseMapper<T> {
     default T save(T record) {
-        int changed = record.getId() == null ? insert(record) : updateById(record);
+        int changed;
+        if (record.getId() == null) {
+            changed = insert(record);
+        } else if (record instanceof SoftDeleteEntity) {
+            // Check liveness in the write itself, including when marking a row deleted.
+            changed = update(record, new UpdateWrapper<T>().eq("id", record.getId()).isNull("deleted_at"));
+            if (changed == 0) {
+                throw BusinessException.notFound("记录不存在或已删除");
+            }
+        } else {
+            changed = updateById(record);
+        }
         if (changed != 1) {
             throw new IllegalStateException("Expected one row when saving " + record.getClass().getSimpleName());
         }

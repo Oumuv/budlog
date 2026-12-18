@@ -1,4 +1,4 @@
-import { verifyPassword } from "../api/request";
+import { AccessVerificationError, verifyPassword } from "../api/request";
 import { clearPassword, getPassword, redirectToAccess } from "./auth";
 
 let verifiedPassword = "";
@@ -22,8 +22,13 @@ export async function ensureAccess(): Promise<boolean> {
     await verifyPassword(password);
     verifiedPassword = password;
     return true;
-  } catch {
-    await clearPassword();
+  } catch (error) {
+    if (password !== getPassword()) return false;
+    if (error instanceof AccessVerificationError && error.statusCode === 401) {
+      await clearPassword();
+    } else {
+      uni.showToast({ title: error instanceof Error ? error.message : "验证失败，请重试", icon: "none" });
+    }
     verifiedPassword = "";
     redirectToAccess();
     return false;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Save, Trash2 } from "lucide-vue-next";
 import { NButton, NInput, NSwitch } from "naive-ui";
-import { onBackPress, onLoad } from "@dcloudio/uni-app";
+import { onBackPress } from "@dcloudio/uni-app";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api } from "../../api";
 import AppLoading from "../../components/AppLoading.vue";
@@ -11,13 +11,13 @@ import PageHeader from "../../components/PageHeader.vue";
 import SegmentedControl from "../../components/SegmentedControl.vue";
 import type { TaskRecurrenceType } from "../../types";
 import { formatDuration, shiftDay, toIso, toLocalInput, todayKey, uuid } from "../../utils/date";
-import { ensureAccess } from "../../utils/guard";
-import { clearShownReminder } from "../../utils/reminders";
+import { useRecordForm } from "../../utils/useRecordForm";
+import ErrorState from "../../components/ErrorState.vue";
+import { clearShownReminder, invalidateReminders } from "../../utils/reminders";
 
 const dueDefault = toLocalInput(new Date(Date.now() + 60 * 60 * 1000).toISOString());
 const remindDefault = toLocalInput(new Date(Date.now() + 30 * 60 * 1000).toISOString());
 const taskId = ref<number>();
-const loading = ref(false);
 const saving = ref(false);
 const dirty = ref(false);
 const readOnly = ref(false);
@@ -76,28 +76,20 @@ watch(form, () => {
   if (!hydrating) dirty.value = true;
 }, { deep: true });
 
-onLoad(async (options) => {
-  if (!(await ensureAccess())) return;
+const { loading, loadError, retry } = useRecordForm(async (options) => {
   const id = Number(options?.id || 0);
   if (id) {
     taskId.value = id;
-    loading.value = true;
-    try {
-      const task = await api.task(id);
-      form.clientRequestId = task.clientRequestId;
-      form.title = task.title;
-      form.description = task.description || "";
-      form.dueTime = toLocalInput(task.dueTime);
-      form.remindTime = toLocalInput(task.remindTime || task.dueTime);
-      form.hasReminder = Boolean(task.remindTime);
-      form.recurrenceType = task.recurrenceType || "ONCE";
-      readOnly.value = task.nextOccurrenceCreated;
-      reminderLead.value = inferReminderLead();
-    } catch (exception) {
-      uni.showToast({ title: exception instanceof Error ? exception.message : "加载失败", icon: "none" });
-    } finally {
-      loading.value = false;
-    }
+    const task = await api.task(id);
+    form.clientRequestId = task.clientRequestId;
+    form.title = task.title;
+    form.description = task.description || "";
+    form.dueTime = toLocalInput(task.dueTime);
+    form.remindTime = toLocalInput(task.remindTime || task.dueTime);
+    form.hasReminder = Boolean(task.remindTime);
+    form.recurrenceType = task.recurrenceType || "ONCE";
+    readOnly.value = task.nextOccurrenceCreated;
+    reminderLead.value = inferReminderLead();
   }
   await nextTick();
   hydrating = false;
@@ -142,6 +134,7 @@ async function save() {
     if (taskId.value) await api.updateTask(taskId.value, payload);
     else await api.createTask(payload);
     if (taskId.value) clearShownReminder(taskId.value);
+    else invalidateReminders();
     dirty.value = false;
     uni.showToast({ title: "已保存", icon: "success" });
     setTimeout(() => uni.navigateBack(), 350);
@@ -246,6 +239,7 @@ watch(() => form.hasReminder, (enabled) => {
     <view class="page-shell page-shell--form task-edit-page">
     <PageHeader :title="readOnly ? '任务详情' : taskId ? '编辑任务' : '新增任务'" back />
     <AppLoading v-if="loading" copy="正在加载任务" />
+    <ErrorState v-else-if="loadError" :copy="loadError" @retry="retry" />
     <view v-else class="task-form surface">
       <view class="field">
         <text class="field__label">标题</text>

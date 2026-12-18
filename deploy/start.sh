@@ -3,7 +3,6 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
-COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 ENV_FILE=${BUDLOG_ENV_FILE:-"$PROJECT_ROOT/.env"}
 
 if [ "$#" -ne 0 ]; then
@@ -24,7 +23,7 @@ if [ ! -s "$SCRIPT_DIR/h5/index.html" ]; then
 fi
 
 compose() {
-  docker compose --project-directory "$SCRIPT_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  "$SCRIPT_DIR/compose.sh" prod "$@"
 }
 
 compose config --quiet

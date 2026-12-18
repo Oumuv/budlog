@@ -164,6 +164,22 @@ class PersistenceMappingTest {
     }
 
     @Test
+    void staleSaveCannotRestoreDeletedRecord() {
+        SqlSession session = mock(SqlSession.class);
+        when(session.getConfiguration()).thenReturn(configuration);
+        when(session.update(anyString(), any())).thenAnswer(invocation -> {
+            BoundSql sql = configuration.getMappedStatement(invocation.getArgument(0))
+                    .getBoundSql(invocation.getArgument(1));
+            assertThat(normalized(sql)).contains("WHERE (id = ? AND deleted_at IS NULL)");
+            return 0;
+        });
+        FeedingRecord record = new FeedingRecord();
+        record.setId(7L);
+        FeedingRepository repository = configuration.getMapper(FeedingRepository.class, session);
+        org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class, () -> repository.save(record));
+    }
+
+    @Test
     void paginationCountDropsOrderingButKeepsPredicatesAndListKeepsOrderingAndOffset() {
         // Exercise the real Mapper proxy/default page method; intercept only SqlSession execution.
         SqlSession session = mock(SqlSession.class);

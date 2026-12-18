@@ -203,6 +203,16 @@ export interface Timeline {
   items: TimelineItem[];
 }
 
+export interface TrendDay {
+  date: string;
+  bottleAmountMl: number;
+  bottleCount: number;
+  directMinutes: number;
+  storedMilkAmountMl: number;
+  storageCount: number;
+  weightKg?: number | null;
+}
+
 export interface Dashboard {
   configured: boolean;
   date?: string;

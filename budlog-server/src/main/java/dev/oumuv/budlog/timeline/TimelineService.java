@@ -29,6 +29,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
 
 @Service
 public class TimelineService {
@@ -169,31 +170,32 @@ public class TimelineService {
         items.sort(Comparator.comparing(TimelineItemResponse::getEventTime).reversed());
         List<TimelineItemResponse> recent = new ArrayList<TimelineItemResponse>(
                 items.subList(0, Math.min(limit, items.size())));
-        for (int index = 0; index < recent.size(); index++) {
-            TimelineItemResponse item = recent.get(index);
-            OffsetDateTime previousTime;
-            if ("FEEDING".equals(item.getCategory())) {
-                FeedingRecord previous = feedingService.latestBefore(baby.getId(), item.getEventTime());
-                previousTime = previous == null ? null : previous.getStartTime();
-            } else if ("DIAPER".equals(item.getCategory())) {
-                DiaperRecord previous = diaperService.latestBefore(baby.getId(), item.getEventTime());
-                previousTime = previous == null ? null : previous.getRecordTime();
-            } else {
-                continue;
-            }
-            // Query only retained items (at most eight), strictly before their entire time group.
-            // The predecessor may be outside today's range or beyond the candidate limit.
-            recent.set(index, TimelineItemResponse.builder()
-                    .id(item.getId())
-                    .category(item.getCategory())
-                    .recordType(item.getRecordType())
-                    .eventTime(item.getEventTime())
-                    .title(item.getTitle())
-                    .subtitle(item.getSubtitle())
-                    .minutesSincePrevious(minutesBetween(previousTime, item.getEventTime()))
-                    .build());
-        }
+        fillIntervals(recent, "FEEDING", time -> {
+            FeedingRecord previous = feedingService.latestBefore(baby.getId(), time);
+            return previous == null ? null : previous.getStartTime();
+        });
+        fillIntervals(recent, "DIAPER", time -> {
+            DiaperRecord previous = diaperService.latestBefore(baby.getId(), time);
+            return previous == null ? null : previous.getRecordTime();
+        });
         return recent;
+    }
+
+    private void fillIntervals(List<TimelineItemResponse> recent, String category,
+                               Function<OffsetDateTime, OffsetDateTime> latestBefore) {
+        OffsetDateTime groupTime = null;
+        Long interval = null;
+        // Only the oldest retained group can have a predecessor outside the result.
+        for (int index = recent.size() - 1; index >= 0; index--) {
+            TimelineItemResponse item = recent.get(index);
+            if (!category.equals(item.getCategory())) continue;
+            OffsetDateTime time = item.getEventTime();
+            if (groupTime == null || !groupTime.isEqual(time)) {
+                interval = minutesBetween(groupTime == null ? latestBefore.apply(time) : groupTime, time);
+                groupTime = time;
+            }
+            recent.set(index, item.toBuilder().minutesSincePrevious(interval).build());
+        }
     }
 
     // Reuse the exact records already loaded for the timeline, including during concurrent writes.

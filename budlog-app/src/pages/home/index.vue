@@ -25,7 +25,7 @@ import ErrorState from "../../components/ErrorState.vue";
 import type { Dashboard, TodoTask } from "../../types";
 import { formatDate, formatDateTime, formatDuration, setAppTimezone, toLocalInput } from "../../utils/date";
 import { ensureAccess } from "../../utils/guard";
-import { clearShownReminder } from "../../utils/reminders";
+import { clearShownReminder, loadDueReminders } from "../../utils/reminders";
 import { requestNativeWidgetRefresh } from "../../utils/nativeWidget";
 
 const dashboard = ref<Dashboard>();
@@ -93,7 +93,7 @@ async function refreshDueReminders(force = false) {
     await reminderRefreshPromise;
     if (!force) return;
   }
-  const refresh = api.dueReminders()
+  const refresh = loadDueReminders(force)
     .then((tasks) => {
       dueReminders.value = tasks;
       if (reminderIndex.value >= dueReminders.value.length) reminderIndex.value = 0;

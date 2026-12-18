@@ -14,10 +14,10 @@ fi
 
 case "$ENVIRONMENT" in
   dev)
-    COMPOSE_FILE="$SCRIPT_DIR/docker-compose.dev.yml"
+    TARGET_DATABASE=budlog_dev
     ;;
   prod)
-    COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
+    TARGET_DATABASE=budlog
     ;;
   *)
     echo "Usage: $0 <backup.dump> <dev|prod> [env-file]" >&2
@@ -29,23 +29,10 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "Environment file not found: $ENV_FILE" >&2
   exit 1
 fi
-if ! command -v jq >/dev/null 2>&1; then
-  echo "jq is required" >&2
-  exit 1
-fi
 
 compose() {
-  docker compose --project-directory "$SCRIPT_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" \
-    --profile tools "$@"
+  BUDLOG_ENV_FILE="$ENV_FILE" "$SCRIPT_DIR/compose.sh" "$ENVIRONMENT" --profile tools "$@"
 }
-
-TARGET_DATABASE=$(compose config --format json | jq -er '.services["db-tools"].environment.PGDATABASE | select(type == "string" and length > 0)')
-case "$TARGET_DATABASE" in
-  ''|*[!A-Za-z0-9_]*)
-    echo "Invalid database name resolved from Compose: $TARGET_DATABASE" >&2
-    exit 1
-    ;;
-esac
 
 compose run --rm -T --no-deps db-tools pg_restore --list < "$BACKUP_FILE" > /dev/null
 CONNECTED_DATABASE=$(compose run --rm -T --no-deps db-tools \
@@ -71,17 +58,19 @@ restart_server() {
     compose start server > /dev/null
   fi
 }
-trap restart_server EXIT INT TERM
+trap restart_server EXIT
+trap 'exit 1' INT TERM
 
-if [ "$(compose ps --status running --services server)" = "server" ]; then
-  SERVER_WAS_RUNNING=true
+running=$(compose ps --status running --services server)
+if [ "$running" = "server" ]; then
   compose stop server
+  SERVER_WAS_RUNNING=true
 fi
 
 compose run --rm -T --no-deps db-tools \
-  pg_restore --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges \
+  pg_restore -d "$TARGET_DATABASE" --clean --if-exists --exit-on-error --single-transaction --no-owner --no-privileges \
   < "$BACKUP_FILE"
 
+trap - EXIT
 restart_server
-trap - EXIT INT TERM
 echo "Restore completed: $BACKUP_FILE -> $TARGET_DATABASE"

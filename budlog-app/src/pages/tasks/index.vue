@@ -9,12 +9,11 @@ import AppPage from "../../components/AppPage.vue";
 import EmptyState from "../../components/EmptyState.vue";
 import ErrorState from "../../components/ErrorState.vue";
 import type { TaskRecurrenceScope, TaskStatus, TodoTask } from "../../types";
-import { formatDateTime, todayKey } from "../../utils/date";
+import { formatDateTime } from "../../utils/date";
 import { ensureAccess } from "../../utils/guard";
 import { clearShownReminder } from "../../utils/reminders";
 
 type Filter = "ALL" | TaskStatus;
-interface TaskGroup { key: TaskStatus; title: string; tasks: TodoTask[] }
 
 const filter = ref<Filter>("TODO");
 const tasks = ref<TodoTask[]>([]);
@@ -27,23 +26,10 @@ const filterOptions: Array<{ value: Filter; label: string }> = [
   { value: "CANCELED", label: "已取消" },
 ];
 
-const todayHeading = computed(() => {
-  const [, month, day] = todayKey().split("-");
-  return `今天 · ${Number(month)}月${Number(day)}日`;
-});
-const groups = computed<TaskGroup[]>(() => {
-  const candidates: TaskGroup[] = [
-    { key: "TODO", title: todayHeading.value, tasks: tasks.value.filter((task) => task.status === "TODO") },
-    { key: "DONE", title: "已完成", tasks: tasks.value.filter((task) => task.status === "DONE") },
-    { key: "CANCELED", title: "已取消", tasks: tasks.value.filter((task) => task.status === "CANCELED") },
-  ];
-  return candidates.filter((group) => (
-    filter.value === "ALL"
-    || group.key === filter.value
-    || (filter.value === "TODO" && group.key === "DONE")
-  ) && group.tasks.length);
-});
-const visibleCount = computed(() => groups.value.reduce((sum, group) => sum + group.tasks.length, 0));
+const visibleTasks = computed(() => filter.value === "ALL"
+  ? tasks.value
+  : tasks.value.filter((task) => task.status === filter.value));
+const filterTitle = computed(() => filterOptions.find((option) => option.value === filter.value)?.label);
 
 onShow(async () => {
   if (await ensureAccess()) await load();
@@ -53,7 +39,8 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    tasks.value = await api.tasks();
+    const result = await api.tasks();
+    tasks.value = result.sort((a, b) => Date.parse(b.dueTime) - Date.parse(a.dueTime) || b.id - a.id);
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : "任务加载失败";
   } finally {
@@ -133,11 +120,11 @@ function recurrenceLabel(task: TodoTask) {
 
       <AppLoading v-if="loading" class="task-state" copy="正在整理任务" />
       <ErrorState v-else-if="error" class="task-state" title="任务加载失败" :copy="error" @retry="load" />
-      <template v-else-if="visibleCount">
-        <view v-for="group in groups" :key="group.key" class="task-group">
-          <view class="task-group__head"><text>{{ group.title }}</text><small>{{ group.tasks.length }} 个{{ group.key === 'TODO' ? '待处理' : '' }}</small></view>
+      <template v-else-if="visibleTasks.length">
+        <view class="task-group">
+          <view class="task-group__head"><text>{{ filterTitle }}</text><small>{{ visibleTasks.length }} 个</small></view>
           <view class="task-list">
-            <view v-for="task in group.tasks" :key="task.id" class="task-card surface" :class="`task-card--${task.status.toLowerCase()}`">
+            <view v-for="task in visibleTasks" :key="task.id" class="task-card surface" :class="`task-card--${task.status.toLowerCase()}`">
               <button v-if="task.status === 'TODO'" class="task-check" aria-label="标记完成" title="标记完成" @click="setStatus(task, 'DONE')" />
               <button v-else-if="!task.nextOccurrenceCreated" class="task-check task-check--done" aria-label="恢复为待处理" title="恢复为待处理" @click="setStatus(task, 'TODO')"><Check :size="15" /></button>
               <view v-else class="task-check" :class="task.status === 'DONE' ? 'task-check--done' : 'task-check--canceled'" aria-hidden="true">
